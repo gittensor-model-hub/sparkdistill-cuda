@@ -55,7 +55,7 @@ def collect_accepted_trajectories(
     proof_cache: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return trajectory rows whose fingerprints occupy the accepted registry mix state."""
-    mode: DedupeMode = (dedupe or mining_dedupe_mode())  # type: ignore[assignment]
+    mode: DedupeMode = dedupe or mining_dedupe_mode()  # type: ignore[assignment]
     working_registry, fingerprint_row = _make_dedupe_registry(sparkproof_root)
     working = working_registry.copy() if hasattr(working_registry, "copy") else working_registry
 
@@ -151,16 +151,12 @@ def verify_registry_snapshot_pins(
     if snapshot_path is not None and snapshot_path.exists():
         actual_sha = hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
         if actual_sha != expected_sha:
-            issues.append(
-                f"{MANIFEST_SNAPSHOT_SHA256_KEY} mismatch: manifest={expected_sha} file={actual_sha}"
-            )
+            issues.append(f"{MANIFEST_SNAPSHOT_SHA256_KEY} mismatch: manifest={expected_sha} file={actual_sha}")
         expected_rows = manifest.get(MANIFEST_SNAPSHOT_ROWS_KEY)
         if expected_rows is not None:
             actual_rows = sum(1 for line in snapshot_path.read_text().splitlines() if line.strip())
             if int(expected_rows) != actual_rows:
-                issues.append(
-                    f"{MANIFEST_SNAPSHOT_ROWS_KEY} mismatch: manifest={expected_rows} file={actual_rows}"
-                )
+                issues.append(f"{MANIFEST_SNAPSHOT_ROWS_KEY} mismatch: manifest={expected_rows} file={actual_rows}")
 
     recomputed_dir = Path(tempfile.mkdtemp(prefix="sparkdistill-snapshot-verify-"))
     try:
@@ -173,9 +169,7 @@ def verify_registry_snapshot_pins(
             download_proof=download_proof,
         )
         if recomputed["sha256"] != expected_sha:
-            issues.append(
-                "recomputed accepted_registry_snapshot_sha256 does not match mix_manifest pin"
-            )
+            issues.append("recomputed accepted_registry_snapshot_sha256 does not match mix_manifest pin")
 
         expected_task_ids_sha = manifest.get(MANIFEST_TASK_IDS_SHA256_KEY)
         if isinstance(expected_task_ids_sha, str) and len(expected_task_ids_sha) == 64:

@@ -181,7 +181,7 @@ def _import_trajectory_exporter(sparkproof_root: Path | None) -> Callable[[dict[
     """SparkProof HF publish export: skips empty/failed rows, prefers multi-turn episodes."""
     root = resolve_sparkproof_root(sparkproof_root)
     _ensure_sparkproof_on_path(root)
-    from sparkproof.publish.hf_dataset import trajectory_to_messages_record
+    from sparkproof.publish.hf_dataset import trajectory_to_messages_record  # pyright: ignore[reportMissingImports]
 
     return trajectory_to_messages_record
 
@@ -193,7 +193,10 @@ def _import_novelty(sparkproof_root: Path | None):
         return None
     _ensure_sparkproof_on_path(root)
     try:
-        from sparkproof.triton_dataset.novelty import NoveltyRegistry, fingerprint_row
+        from sparkproof.triton_dataset.novelty import (  # pyright: ignore[reportMissingImports]
+            NoveltyRegistry,
+            fingerprint_row,
+        )
     except ImportError:
         return None
 

@@ -54,7 +54,11 @@ reasoning and **verified Triton code**, not just plausible text. SPARKDISTILL ow
   provider exposes one (Claude extended thinking).
 - **Reasoning-format SFT data.** Fold the captured reasoning into the training target
   as a leading `<think>...</think>` block ahead of the response — matching Qwen3's
-  native chat-template format — so the student learns to reason, not just answer.
+  native chat-template format — so the student learns to reason, not just answer. When a
+  teacher returns no usable reasoning (e.g. GPT 5.6's encrypted/empty chain-of-thought),
+  CoT recovery asks Claude Fable 5 to explain how to reach that answer and attaches its
+  plaintext rationale instead of emitting a bare-answer row (tagged `metadata.cot_recovery`;
+  `--no-recover-cot` to disable).
 - **Distillation recipes.** Axolotl-based SFT/LoRA recipes tuned per student model and
   per phase, sized for the hardware SPARKINFER already targets.
 - **Quality eval.** A benchmark harness (BFCL, GSM8K, HumanEval, IFEval, MMLU-Pro, plus

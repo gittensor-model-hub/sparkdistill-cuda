@@ -150,4 +150,3 @@ def test_candidate_scores_from_report():
     assert candidate_scores_from_report(
         {"per_benchmark": {"gsm8k": {"candidate": 0.5}, "triton": {"candidate": 0.2}}}
     ) == {"gsm8k": 0.5, "triton": 0.2}
-

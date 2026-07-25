@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 from eval.export_registry_snapshot import (
     attach_snapshot_pins_to_manifest,
@@ -28,6 +27,10 @@ def _traj(task_id: str, prompt: str, *, gpu_architecture: str = "blackwell") -> 
 
 
 def test_collect_accepted_trajectories_respects_registry_order(tmp_path, monkeypatch):
+    # Assert the built-in prompt-based fallback dedupe. Force it so the ordering is
+    # deterministic even when a sibling SparkProof checkout would otherwise make
+    # resolve_sparkproof_root(None) import the real (more aggressive) NoveltyRegistry.
+    monkeypatch.setattr("eval.mix_registry._import_novelty", lambda *args, **kwargs: None)
     bundle_a = tmp_path / "a" / "proof"
     bundle_b = tmp_path / "b" / "proof"
     bundle_a.mkdir(parents=True)
@@ -75,8 +78,12 @@ def test_collect_accepted_trajectories_keeps_same_prompt_across_architectures(tm
     bundle_a.mkdir(parents=True)
     bundle_b.mkdir(parents=True)
     shared = "shared prompt"
-    (bundle_a / "trajectories.jsonl").write_text(json.dumps(_traj("task_bw", shared, gpu_architecture="blackwell")) + "\n")
-    (bundle_b / "trajectories.jsonl").write_text(json.dumps(_traj("task_hp", shared, gpu_architecture="hopper-h100")) + "\n")
+    (bundle_a / "trajectories.jsonl").write_text(
+        json.dumps(_traj("task_bw", shared, gpu_architecture="blackwell")) + "\n"
+    )
+    (bundle_b / "trajectories.jsonl").write_text(
+        json.dumps(_traj("task_hp", shared, gpu_architecture="hopper-h100")) + "\n"
+    )
 
     entries = [
         {
@@ -194,13 +201,16 @@ def test_snapshot_manifest_pins_and_verify(tmp_path, monkeypatch):
     report = write_registry_snapshot([entry], out_path=out, task_ids_path=task_ids, sparkproof_root=None)
     manifest = attach_snapshot_pins_to_manifest(manifest_path, report)
     assert manifest["accepted_registry_snapshot_sha256"] == report["sha256"]
-    assert verify_registry_snapshot_pins(
-        [entry],
-        manifest=manifest,
-        snapshot_path=out,
-        task_ids_path=task_ids,
-        sparkproof_root=None,
-    ) == []
+    assert (
+        verify_registry_snapshot_pins(
+            [entry],
+            manifest=manifest,
+            snapshot_path=out,
+            task_ids_path=task_ids,
+            sparkproof_root=None,
+        )
+        == []
+    )
 
     manifest["accepted_registry_snapshot_sha256"] = "f" * 64
     issues = verify_registry_snapshot_pins(

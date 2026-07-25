@@ -5,7 +5,38 @@ All notable changes to SparkDistill are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **CoT recovery for encrypted/empty teacher reasoning** (`teacher/cot_recovery.py`): GPT 5.6
+  over chat-completions often returns no usable reasoning (absent, empty, or an encrypted
+  `reasoning_details` dump), which produced bare-answer SFT rows with no `<think>` block —
+  worthless for a pipeline that trains students to reproduce reasoning. `teacher.generate`
+  now normalizes captured reasoning (dropping encrypted JSON) and, when a non-Fable
+  trajectory has no usable trace, asks Claude Fable 5 to explain how to reach the answer and
+  attaches that plaintext rationale as the `<think>` trace, tagged `metadata.cot_recovery`
+  (`fable_explain` / `failed`) for honest provenance. On by default; `--no-recover-cot`
+  disables it. Recovery is best-effort — a flaky recovery call never discards an
+  already-generated trajectory. `teacher.format` also drops encrypted reasoning dumps so raw
+  data never wraps them in `<think>`. Adapts SparkProof's `training_cot` (SparkProof #31);
+  SparkProof's kernel re-solve/GPU-revalidate path does not apply here (no per-prompt
+  validator, both teachers already run every prompt), so only the normalize + explain path
+  is ported.
+- **Continuous integration** (`.github/workflows/ci.yml`): a `push`/`pull_request` job runs
+  `ruff check`, `ruff format --check`, `pyright`, and `pytest` on every change — the repo
+  shipped all three as dev deps but nothing enforced them. Runs as a least-privilege
+  `pull_request` job (read-only, no secrets) so untrusted PR code never sees the
+  private-repo checkout or HF tokens; SparkProof-dependent tests skip cleanly via a new
+  `tests/conftest.py` guard. All GitHub Actions across every workflow are pinned to commit
+  SHAs (was mutable `@v4`/`@v6` tags in secret-bearing `pull_request_target` gates), and
+  `.github/dependabot.yml` keeps the pins and Python deps current. `tritonbench/` (vendored)
+  is excluded from ruff; a repo-wide ruff-format baseline was applied to first-party code.
+
 ### Fixed
+- **`serve_stack._gpu_architecture` `UnboundLocalError` on the auto-detect path**: when
+  `SPARKDISTILL_GPU_ARCHITECTURE` was unset and `nvidia-smi` succeeded, `normalize_gpu_architecture`
+  was referenced but only imported inside the override branch (and `subprocess` only inside the
+  `try`), so the function raised instead of returning the detected architecture. Both imports
+  are now module-level. Surfaced by the new pyright gate; `frontiers`/`prepare_mining_sft` also
+  got small type-safety fixes so the gate passes clean.
 - **Registry mix export uses SparkProof publish path**: `eval.mix_registry` now delegates
   to SparkProof's `trajectory_to_messages_record` (same as HF publish) instead of
   `teacher.format`. Empty or failed-validation trajectories are skipped (not coerced
