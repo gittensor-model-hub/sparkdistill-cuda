@@ -22,10 +22,16 @@ import yaml
 from eval.canonical_dataset import (
     CANONICAL_PATH,
     CANONICAL_TRAINING_DATASET_PATH,
+    TRAINING_TRACK_DPO,
+    TRAINING_TRACK_SFT,
     assert_recipe_uses_canonical_dataset,
     canonical_hf_url,
+    canonical_pref_hf_url,
+    canonical_pref_sha256,
     canonical_sft_sha256,
     load_canonical,
+    pref_sha256_from_canonical_text,
+    recipe_training_track,
     sft_sha256_from_canonical_text,
     verify_remote_matches_pin,
 )
@@ -158,19 +164,41 @@ def validate_recipe_paths_in_ref(head_ref: str, recipe_paths: list[str]) -> list
     return issues
 
 
-def _canonical_sft_sha256s_for_pr_window(
+def pr_training_track(head_ref: str, recipe_paths: list[str]) -> str:
+    """Track a training PR competes on: ``dpo`` if any changed recipe is ``rl: dpo``, else ``sft``."""
+    for recipe_path in recipe_paths:
+        if not recipe_path.startswith("recipes/") or not recipe_path.endswith((".yaml", ".yml")):
+            continue
+        text = _git_show(head_ref, recipe_path)
+        if not text:
+            continue
+        try:
+            recipe = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if isinstance(recipe, dict) and recipe_training_track(recipe) == TRAINING_TRACK_DPO:
+            return TRAINING_TRACK_DPO
+    return TRAINING_TRACK_SFT
+
+
+def _canonical_sha256s_for_pr_window(
     *,
     merge_base_ref: str | None,
     head_ref: str = "HEAD",
+    extractor=sft_sha256_from_canonical_text,
 ) -> set[str]:
-    """Canonical pins valid for a training PR while dataset-track merges advance HEAD."""
+    """Canonical pins valid for a training PR while dataset-track merges advance HEAD.
+
+    ``extractor`` reads the digest out of a ``datasets/canonical.json`` text — the SFT
+    ``sft_sha256`` by default, or ``pref_sha256_from_canonical_text`` for the DPO track.
+    """
     shas: set[str] = set()
 
     def add_from_ref(ref: str) -> None:
         text = _git_show(ref, CANONICAL_PATH.as_posix())
         if not text:
             return
-        sha = sft_sha256_from_canonical_text(text)
+        sha = extractor(text)
         if sha:
             shas.add(sha)
 
@@ -200,22 +228,45 @@ def _canonical_sft_sha256s_for_pr_window(
     return shas
 
 
+def _canonical_sft_sha256s_for_pr_window(*, merge_base_ref: str | None, head_ref: str = "HEAD") -> set[str]:
+    return _canonical_sha256s_for_pr_window(
+        merge_base_ref=merge_base_ref, head_ref=head_ref, extractor=sft_sha256_from_canonical_text
+    )
+
+
+def _canonical_pref_sha256s_for_pr_window(*, merge_base_ref: str | None, head_ref: str = "HEAD") -> set[str]:
+    return _canonical_sha256s_for_pr_window(
+        merge_base_ref=merge_base_ref, head_ref=head_ref, extractor=pref_sha256_from_canonical_text
+    )
+
+
 def validate_pr_body_canonical_pin(
     pr_body: str | None,
     *,
+    track: str = TRAINING_TRACK_SFT,
     acceptable_sft_shas: set[str] | None = None,
+    acceptable_pref_shas: set[str] | None = None,
 ) -> list[str]:
+    is_dpo = track == TRAINING_TRACK_DPO
+    sha_field = "pref_sha256" if is_dpo else "sft_sha256"
     if not pr_body:
-        return ["training-track PR body must cite the pinned canonical dataset URL and sft_sha256"]
+        return [f"training-track PR body must cite the pinned canonical dataset URL and {sha_field}"]
     issues: list[str] = []
-    expected_url = canonical_hf_url()
+    try:
+        expected_url = canonical_pref_hf_url() if is_dpo else canonical_hf_url()
+    except (FileNotFoundError, ValueError, KeyError):
+        return [
+            "no canonical preference dataset pin is configured; the DPO track is unavailable"
+            if is_dpo
+            else "canonical dataset pin is not configured"
+        ]
     if expected_url not in pr_body:
-        issues.append(f"PR body must cite canonical dataset URL {expected_url}")
+        issues.append(f"PR body must cite canonical {'preference ' if is_dpo else ''}dataset URL {expected_url}")
 
-    allowed = acceptable_sft_shas
+    allowed = acceptable_pref_shas if is_dpo else acceptable_sft_shas
     if allowed is None:
         try:
-            allowed = {canonical_sft_sha256()}
+            allowed = {canonical_pref_sha256() if is_dpo else canonical_sft_sha256()}
         except ValueError as exc:
             issues.append(str(exc))
             return issues
@@ -223,11 +274,11 @@ def validate_pr_body_canonical_pin(
     cited_shas = set(_CANONICAL_SHA_IN_BODY_RE.findall(pr_body))
     if not cited_shas:
         issues.append(
-            f"PR body must cite the canonical sft_sha256 used for training (one of: {', '.join(sorted(allowed))})"
+            f"PR body must cite the canonical {sha_field} used for training (one of: {', '.join(sorted(allowed))})"
         )
     elif not cited_shas & allowed:
         issues.append(
-            "PR body sft_sha256 must match a canonical pin from this PR's merge-base window "
+            f"PR body {sha_field} must match a canonical pin from this PR's merge-base window "
             f"(allowed: {', '.join(sorted(allowed))})"
         )
     return issues
@@ -278,6 +329,7 @@ def verify_remote_proof_bundle(
     *,
     hf_token: str | None = None,
     acceptable_sft_shas: set[str] | None = None,
+    acceptable_pref_shas: set[str] | None = None,
 ) -> list[str]:
     """Download the cited bundle manifest and verify canonical dataset claims."""
     from huggingface_hub import hf_hub_download
@@ -299,10 +351,14 @@ def verify_remote_proof_bundle(
 
     issues.extend(check_canonical_dataset_claim(manifest))
 
-    allowed = acceptable_sft_shas
+    # Track-aware pin pre-check (full pin binding is re-checked in verify_submission):
+    # a DPO bundle carries pref_sha256 and is matched against the canonical preference pin.
+    is_dpo = str(manifest.get("train_objective") or "").strip().lower() == TRAINING_TRACK_DPO
+    sha_field = "pref_sha256" if is_dpo else "sft_sha256"
+    allowed = acceptable_pref_shas if is_dpo else acceptable_sft_shas
     if allowed is None:
         try:
-            allowed = {canonical_sft_sha256()}
+            allowed = {canonical_pref_sha256() if is_dpo else canonical_sft_sha256()}
         except ValueError:
             allowed = set()
 
@@ -314,10 +370,10 @@ def verify_remote_proof_bundle(
             token=hf_token,
         )
         mix_data = json.loads(Path(mix_manifest_path).read_text(encoding="utf-8"))
-        remote_sft_sha = mix_data.get("sft_sha256")
-        if remote_sft_sha not in allowed:
+        remote_sha = mix_data.get(sha_field)
+        if remote_sha not in allowed:
             issues.append(
-                "proof bundle mix_manifest.sft_sha256 does not match an accepted canonical pin "
+                f"proof bundle mix_manifest.{sha_field} does not match an accepted canonical pin "
                 f"for this PR window (allowed {len(allowed)} pin(s))"
             )
     except Exception:
@@ -371,6 +427,7 @@ def _download_and_verify_bundle(
     changed_paths: list[str] | None,
     hf_token: str | None = None,
     acceptable_sft_shas: set[str] | None = None,
+    acceptable_pref_shas: set[str] | None = None,
 ) -> tuple[dict | None, dict | None, str | None, Path | None]:
     """Download the cited proof bundle and run eval.verify against it.
 
@@ -420,6 +477,7 @@ def _download_and_verify_bundle(
         frontier,
         attestation=attestation,
         acceptable_sft_shas=acceptable_sft_shas,
+        acceptable_pref_shas=acceptable_pref_shas,
     )
     return report, attestation, None, bundle_dir
 
@@ -457,6 +515,7 @@ def verify_remote_proof_bundle_scores(
     changed_paths: list[str] | None,
     hf_token: str | None = None,
     acceptable_sft_shas: set[str] | None = None,
+    acceptable_pref_shas: set[str] | None = None,
 ) -> tuple[list[str], str | None]:
     """Re-run eval.verify's no-GPU attested checks against the cited proof bundle.
 
@@ -494,6 +553,7 @@ def verify_remote_proof_bundle_scores(
         changed_paths=changed_paths,
         hf_token=hf_token,
         acceptable_sft_shas=acceptable_sft_shas,
+        acceptable_pref_shas=acceptable_pref_shas,
     )
     if error is not None:
         return [error], None
@@ -638,6 +698,10 @@ def gate_training_pr(
         merge_base_ref=merge_base_ref,
         head_ref="HEAD",
     )
+    acceptable_pref_shas = _canonical_pref_sha256s_for_pr_window(
+        merge_base_ref=merge_base_ref,
+        head_ref="HEAD",
+    )
 
     issues: list[str] = []
     if pr_body is not None and not is_training_track_pr(pr_body):
@@ -647,7 +711,18 @@ def gate_training_pr(
     recipe_paths = sorted({path for path in (changed_paths or []) if path.startswith("recipes/")})
     issues.extend(validate_recipe_paths_in_ref(head_ref, recipe_paths))
 
-    issues.extend(validate_pr_body_canonical_pin(pr_body, acceptable_sft_shas=acceptable_sft_shas))
+    # A `rl: dpo` recipe competes on the preference track: its PR body cites the canonical
+    # preference pin and its bundle is verified against pref_sha256 / the DPO frontier.
+    track = pr_training_track(head_ref, recipe_paths)
+
+    issues.extend(
+        validate_pr_body_canonical_pin(
+            pr_body,
+            track=track,
+            acceptable_sft_shas=acceptable_sft_shas,
+            acceptable_pref_shas=acceptable_pref_shas,
+        )
+    )
     issues.extend(validate_pr_body_proof_bundle(pr_body))
 
     if verify_hf_pin:
@@ -661,6 +736,7 @@ def gate_training_pr(
                 repo_id,
                 hf_token=hf_token,
                 acceptable_sft_shas=acceptable_sft_shas,
+                acceptable_pref_shas=acceptable_pref_shas,
             )
             issues.extend(bundle_issues)
             if not bundle_issues:
@@ -670,6 +746,7 @@ def gate_training_pr(
                     changed_paths=changed_paths,
                     hf_token=hf_token,
                     acceptable_sft_shas=acceptable_sft_shas,
+                    acceptable_pref_shas=acceptable_pref_shas,
                 )
                 issues.extend(score_issues)
 
@@ -679,8 +756,10 @@ def gate_training_pr(
         "label": label,
         "eval_label": eval_label,
         "issues": issues,
+        "track": track,
         "canonical": load_canonical(),
         "acceptable_sft_shas": sorted(acceptable_sft_shas),
+        "acceptable_pref_shas": sorted(acceptable_pref_shas),
         "training_dataset_path": CANONICAL_TRAINING_DATASET_PATH,
     }
 

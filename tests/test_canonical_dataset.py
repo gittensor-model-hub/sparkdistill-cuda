@@ -166,3 +166,37 @@ def test_validate_recipe_paths_in_worktree(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr("eval.training_track_gate._git_show", _fake_show)
     assert validate_recipe_paths_in_ref("HEAD", ["recipes/demo/sft.yaml"]) == []
+
+
+def test_pr_training_track_detects_dpo(monkeypatch):
+    import eval.training_track_gate as gate
+    from eval.training_track_gate import pr_training_track
+
+    monkeypatch.setattr(gate, "_git_show", lambda ref, path: "rl: dpo\ndatasets:\n  - path: x\n")
+    assert pr_training_track("HEAD", ["recipes/demo/dpo.yaml"]) == "dpo"
+    monkeypatch.setattr(gate, "_git_show", lambda ref, path: "datasets:\n  - path: x\n")
+    assert pr_training_track("HEAD", ["recipes/demo/sft.yaml"]) == "sft"
+    assert pr_training_track("HEAD", []) == "sft"
+
+
+def test_validate_pr_body_canonical_pin_dpo_track(monkeypatch):
+    import eval.training_track_gate as gate
+
+    monkeypatch.setattr(gate, "canonical_pref_hf_url", lambda: "https://huggingface.co/datasets/org/dpo")
+    monkeypatch.setattr(gate, "canonical_pref_sha256", lambda: "a" * 64)
+    good = f"Preference dataset: https://huggingface.co/datasets/org/dpo\npref `{'a' * 64}`\n"
+    assert gate.validate_pr_body_canonical_pin(good, track="dpo") == []
+    # Wrong (valid-hex) sha is rejected.
+    bad = f"https://huggingface.co/datasets/org/dpo\n`{'b' * 64}`\n"
+    assert gate.validate_pr_body_canonical_pin(bad, track="dpo")
+
+
+def test_validate_pr_body_canonical_pin_dpo_fails_closed_without_pin(monkeypatch):
+    import eval.training_track_gate as gate
+
+    def _raise():
+        raise ValueError("no preference pin")
+
+    monkeypatch.setattr(gate, "canonical_pref_hf_url", _raise)
+    issues = gate.validate_pr_body_canonical_pin("some body", track="dpo")
+    assert any("DPO track is unavailable" in issue for issue in issues)

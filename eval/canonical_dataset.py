@@ -244,3 +244,24 @@ def sha256_matches_canonical_export(export_path: Path, pin_path: Path = CANONICA
     if actual != expected:
         return [f"{export_path} sha256 {actual} does not match pinned canonical sft_sha256 {expected}"]
     return []
+
+
+def canonical_pref_repo_id(path: Path = CANONICAL_PATH) -> str:
+    """HF repo id of the canonical preference dataset (from ``pref_manifest``)."""
+    manifest = load_canonical(path).get("pref_manifest") or {}
+    repo = manifest.get("repo_id")
+    if isinstance(repo, str) and repo.strip():
+        return repo.strip()
+    # Fall back to deriving it from the pinned preference dataset URL.
+    return canonical_pref_hf_url(path).rstrip("/").split("huggingface.co/datasets/", 1)[-1]
+
+
+def pref_sha256_matches_canonical_export(export_path: Path, pin_path: Path = CANONICAL_PATH) -> list[str]:
+    """Check a prepared DPO preference export against the pinned ``pref_sha256``."""
+    if not export_path.exists():
+        return [f"missing canonical preference export {export_path}"]
+    actual = _sha256_file(export_path)
+    expected = canonical_pref_sha256(pin_path)
+    if actual != expected:
+        return [f"{export_path} sha256 {actual} does not match pinned canonical pref_sha256 {expected}"]
+    return []

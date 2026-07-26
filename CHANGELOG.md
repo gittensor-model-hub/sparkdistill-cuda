@@ -6,6 +6,19 @@ All notable changes to SparkDistill are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **DPO training track — gate orchestration + miner prep** (`eval/training_track_gate.py`,
+  `eval/prepare_mining_dpo.py`): completes the DPO submission path. The training gate is now
+  track-aware end to end — it detects a `rl: dpo` recipe (`pr_training_track`), requires the PR
+  body cite the canonical **preference** URL + `pref_sha256` (`validate_pr_body_canonical_pin`
+  gains a `track`), honors a **preference** merge-base grace window
+  (`_canonical_pref_sha256s_for_pr_window`), and threads `acceptable_pref_shas` through the
+  proof-bundle checks into `verify_submission` (which selects the preference pin + the
+  `<arch>::dpo` frontier). SFT PRs are byte-identical. `eval.prepare_mining_dpo`
+  (`scripts/prepare_mining_dpo.sh`) downloads the canonical preference dataset and writes the
+  local chosen/rejected jsonl, pinned to `pref_sha256`. A DPO bundle still **fails closed** until
+  the canonical preference pin exists. (Activation, deliberately deferred: publish the canonical
+  preference dataset + write the `pref_manifest` pin, and ship the `dpo.yaml` example recipe once
+  the training-submission gate distinguishes a new recipe file from a proof-bundle submission.)
 - **Per-track frontier buckets (DPO gets its own baseline)** (`eval/frontiers.py`): the frontier
   is now keyed by `(architecture, track)`. SFT keeps the bare architecture key — `runs/frontiers.json`
   is byte-identical and existing behavior is unchanged — while a DPO run uses an independent
