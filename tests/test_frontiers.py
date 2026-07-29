@@ -76,7 +76,7 @@ def test_load_frontier_record_preserves_metadata():
     record = load_frontier_record("blackwell", path=FRONTIERS_PATH)
     assert record["gpu_architecture"] == "blackwell"
     # Canary on the live blackwell frontier holder — update when it is (re)crowned.
-    assert record["run_id"] == "2026-07-28-qwen3.5-4b-blackwell-seq8192-v1"
+    assert record["run_id"] == "2026-07-29-philluiz-blackwell-xl-v1"
 
 
 def test_apply_verified_report_seeds_empty_bucket(tmp_path: Path):
@@ -277,6 +277,17 @@ def test_dpo_report_seeds_independent_bucket_without_touching_sft(tmp_path: Path
 
 def test_second_dpo_run_tiers_over_dpo_frontier(tmp_path: Path):
     path = tmp_path / "frontiers.json"
+    # Pre-seed so `path` exists before the first apply — otherwise load_frontiers's
+    # legacy-file fallback resolves the repo-relative LEGACY_FRONTIER_PATH against the
+    # real runs/frontier.json (this test's cwd is the repo root), leaking live frontier
+    # state into what should be an isolated tmp fixture.
+    frontiers_mod.write_frontiers(
+        {
+            "blackwell": {"gpu_architecture": "blackwell", "run_id": None, "proof_bundle": None, "scores": {}},
+            "hopper": {"gpu_architecture": "hopper", "run_id": None, "proof_bundle": None, "scores": {}},
+        },
+        path=path,
+    )
     apply_verified_report_to_frontiers(
         {
             "verified": True,
@@ -307,6 +318,18 @@ def test_second_dpo_run_tiers_over_dpo_frontier(tmp_path: Path):
 
 def test_sft_and_dpo_frontiers_do_not_cross(tmp_path: Path):
     path = tmp_path / "frontiers.json"
+    # Pre-seed so `path` exists before the first apply — see comment in
+    # test_second_dpo_run_tiers_over_dpo_frontier for why this matters: without it,
+    # the SFT bucket silently inherits the real repo's live blackwell frontier via
+    # LEGACY_FRONTIER_PATH, and the merge-only-raises rule then keeps whichever is
+    # higher — masking this test's own "sft-1" value once the real frontier passes it.
+    frontiers_mod.write_frontiers(
+        {
+            "blackwell": {"gpu_architecture": "blackwell", "run_id": None, "proof_bundle": None, "scores": {}},
+            "hopper": {"gpu_architecture": "hopper", "run_id": None, "proof_bundle": None, "scores": {}},
+        },
+        path=path,
+    )
     apply_verified_report_to_frontiers(
         {
             "verified": True,

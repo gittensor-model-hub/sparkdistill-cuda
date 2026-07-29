@@ -18,8 +18,20 @@ permissions:
   issues: write
 
 concurrency:
-  group: training-track-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # Serialize every training-track gate run across ALL PRs, not just reruns of the
+  # same one. Each run checks out runs/frontiers.json fresh and, on --merge-on-pass,
+  # crowns it in the same job (#316) — but two PRs gating concurrently can each read
+  # the frontier before either's crown has landed, so both get tiered against a stale
+  # value. That is exactly what happened to #310/#311/#312/#313: each was measured
+  # against the pre-#301 frontier because #301's (and then #308's) real, better
+  # composite hadn't been crowned yet, so runs that were actually regressions against
+  # the true state of the art still cleared the eval:S/eval:XL threshold and merged.
+  # A single global queue guarantees a PR's gate always sees every prior
+  # training-track merge's crowned frontier — no same-PR cancel-in-progress, since a
+  # second push to the same PR should still queue behind, not race, whatever else is
+  # gating.
+  group: training-track-gate
+  cancel-in-progress: false
 
 jobs:
   verify-training-track:
