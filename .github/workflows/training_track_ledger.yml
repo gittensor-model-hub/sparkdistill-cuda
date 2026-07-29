@@ -26,8 +26,14 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: training-track-ledger-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
-  cancel-in-progress: true
+  # Same lock as training_track.yml's gate — this workflow (fired by a *manual* merge,
+  # or workflow_dispatch) reads and writes the exact same runs/frontiers.json /
+  # runs/ledger.jsonl. Without a shared group, a manual merge here could race an
+  # in-flight auto-merge gate run: either could read the frontier before the other's
+  # crown lands, or their two `git push`es to main could collide. One queue across
+  # both workflows closes both failure modes.
+  group: training-track-frontier-lock
+  cancel-in-progress: false
 
 jobs:
   record-ledger:

@@ -29,8 +29,11 @@ concurrency:
   # A single global queue guarantees a PR's gate always sees every prior
   # training-track merge's crowned frontier — no same-PR cancel-in-progress, since a
   # second push to the same PR should still queue behind, not race, whatever else is
-  # gating.
-  group: training-track-gate
+  # gating. Shares its group with training_track_ledger.yml (fired by a *manual*
+  # merge) — that workflow reads/writes the exact same frontier files, so a manual
+  # merge racing an in-flight auto-merge gate is the same hazard under a different
+  # trigger; one queue across both workflows closes it too.
+  group: training-track-frontier-lock
   cancel-in-progress: false
 
 jobs:
